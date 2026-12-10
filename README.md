@@ -24,7 +24,7 @@ run, and a resolved item forgets its dedupe entry so the next failure alerts imm
 Requires Python 3.9+ on Linux or macOS (uses `fcntl` file locks). Nothing to install.
 
 ```sh
-cd kits/pulse
+git clone https://github.com/LachieFREEDOM/pulse && cd pulse
 cp pulse.example.json pulse.json
 python3 pulse.py receipt hourly-sync                 # the thing that does the work appends this when it finishes
 python3 pulse.py check --sb-status                   # exit 1: three items have no successful receipt yet
@@ -83,7 +83,7 @@ webhook notifier posts `{"title": ..., "items": [flag, ...]}` and sends item met
 
 ## With the switchboard's SB-STATUS contract
 
-The [switchboard](../../README.md) ends every job with one line, `SB-STATUS: COMPLETE | PARTIAL | BLOCKED | FAILED —
+The [switchboard](https://github.com/LachieFREEDOM/switchboard) ends every job with one line, `SB-STATUS: COMPLETE | PARTIAL | BLOCKED | FAILED —
 reason`, and treats anything but a verified `COMPLETE` as not done. Pulse speaks the same contract at both ends:
 
 - **In.** `pulse.py receipt ITEM --from-result RESULT.md` reads the last status line of a job result. `COMPLETE`
@@ -95,13 +95,13 @@ reason`, and treats anything but a verified `COMPLETE` as not done. Pulse speaks
   Run the check itself as a switchboard job, or under `sb-inline`, and the heartbeat is held to the contract it enforces.
 
 Each flag carries a stable key (`item:status`), the owner, the moment it became due and a one-line reason, so a
-notifier can file it as a promise or a lesson with the [contracts kit](../contracts/README.md) instead of
+notifier can file it as a promise or a lesson with the [contracts kit](https://github.com/LachieFREEDOM/contracts) instead of
 re-diagnosing it each run.
 
 ## Tests
 
 ```sh
-python3 -m pytest -q kits/pulse/tests        # from the switchboard checkout
+python3 -m pytest -q tests
 ```
 
 Fifteen offline tests cover overdue and missing detection for every window type, receipt matching, the dedupe window,
