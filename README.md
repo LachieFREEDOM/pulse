@@ -7,7 +7,7 @@ the ones that are overdue or missing, relays each flag once per dedupe window (4
 notifiers, and ends with a status line that says whether the fleet is keeping its promises. One file, Python standard
 library only, no AI in the loop.
 
-Author: **Lachie James** · [cyberfreedom.org](https://cyberfreedom.org) · License: MIT (see [LICENSE](LICENSE))
+Author: **LachieFREEDOM** · [cyberfreedom.org](https://cyberfreedom.org) · License: MIT (see [LICENSE](LICENSE))
 
 This is a generic rewrite of the heartbeat I run over my own agent fleet. The private roster, routing and the hooks
 into my own tools are not included; the shape of the check is the same.
