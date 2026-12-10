@@ -1,5 +1,7 @@
 # pulse
 
+> Built for and running in production behind my Grok Bot agent fleet.
+
 A heartbeat for declared schedules and promises. You write down what should happen (a sync every hour, a backup daily
 at 02:00, a report every Monday, a deliverable due on a date). Whatever does the work appends a one-line receipt when
 it finishes. Pulse runs on a timer, checks that every item has a *successful* receipt inside its current window, flags
