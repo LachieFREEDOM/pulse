@@ -14,6 +14,12 @@ Author: **LachieFREEDOM** · [cyberfreedom.org](https://cyberfreedom.org) · Lic
 This is a generic rewrite of the heartbeat I run over my own agent fleet. The private roster, routing and the hooks
 into my own tools are not included; the shape of the check is the same.
 
+## Works with / tested on
+
+- **Harness-agnostic:** anything that can append a line to a file or run a Python script can use it, for example a Grok Bot agent, OpenClaw, Claude Code, Codex, cron or a plain script.
+- **Tested on:** Debian GNU/Linux 13 (Linux 6.12, x86_64) with Python 3.13.5; 15 tests pass.
+- **In use:** behind a Grok Bot agent fleet, alongside the [switchboard](https://github.com/LachieFREEDOM/switchboard) router.
+
 ## Why
 
 Cron tells you a job *started*. A log line tells you something *ran*. Neither tells you that the thing you were
