@@ -1,5 +1,6 @@
 import json
 import os
+import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
 
@@ -204,7 +205,7 @@ def test_cli_check_exit_codes_and_sb_status_line(tmp_path, capsys):
     assert pulse.main(['receipt', 'backup', '--config', config]) == 0
     assert pulse.main(['check', '--config', config, '--sb-status']) == 0
     assert capsys.readouterr().out.rstrip().endswith(
-        'SB-STATUS: COMPLETE — every declared item has a current successful receipt')
+        'SB-STATUS: COMPLETE — no declared item is overdue or missing')
 
 
 def test_unknown_item_and_duplicate_names_are_rejected(tmp_path):
@@ -213,3 +214,80 @@ def test_unknown_item_and_duplicate_names_are_rejected(tmp_path):
         pulse.main(['receipt', 'nope', '--config', str(tmp_path / 'pulse.json')])
     with pytest.raises(ValueError):
         write_config(tmp_path, [{'name': 'a', 'every': '1h'}, {'name': 'a', 'every': '2h'}])
+
+
+# ---- the shared status contract (same fixture file as switchboard and contracts)
+with open(os.path.join(os.path.dirname(__file__), 'fixtures', 'status_contract.txt')) as stream:
+    FIXTURES = json.load(stream)
+
+
+@pytest.mark.parametrize('case', FIXTURES, ids=[c['name'] for c in FIXTURES])
+def test_status_contract_fixture(case, tmp_path):
+    assert list(pulse.parse_status(case['text'])) == case['expected']
+    cfg = write_config(tmp_path, [{'name': 'job', 'daily': '02:00'}])
+    result = tmp_path / 'RESULT.md'
+    result.write_text(case['text'])
+    pulse.main(['receipt', 'job', '--config', str(tmp_path / 'pulse.json'), '--from-result', str(result)])
+    (row,) = pulse.read_receipts(cfg['receipts'])
+    assert row['ok'] is (case['expected'][0] == 'COMPLETE')
+
+
+def test_pulse_emits_footers_the_contract_parser_accepts():
+    for summary in (dict(delivery='failed', flagged=1), dict(delivery='ok', flagged=2), dict(delivery='none', flagged=0)):
+        line = pulse.status_line(summary)
+        assert pulse.parse_status('output\n' + line + '\n')[0] == line.split()[1]
+
+
+# ---- scheduler edges
+def test_future_dated_receipts_do_not_satisfy_a_window(tmp_path):
+    cfg = write_config(tmp_path, [{'name': 'sync', 'every': '1h'}, {'name': 'ship', 'due': '2026-12-10T09:00'}])
+    receipt(cfg, 'sync', NOW + timedelta(hours=2))
+    receipt(cfg, 'ship', NOW + timedelta(hours=2))
+    flags = pulse.evaluate(cfg, pulse.read_receipts(cfg['receipts']), NOW)
+    assert [(f['name'], f['status']) for f in flags] == [('sync', 'missing'), ('ship', 'overdue')]
+    assert pulse.evaluate(cfg, pulse.read_receipts(cfg['receipts']), NOW + timedelta(hours=2)) == []
+
+
+def test_a_notifier_that_raises_counts_as_failed_and_the_others_still_run(tmp_path):
+    cfg = write_config(tmp_path, [{'name': 'backup', 'daily': '02:00'}])
+    after = Recorder(True)
+
+    def broken(title, flags):
+        raise RuntimeError('chat API down')
+
+    summary = pulse.run(cfg, now=NOW, notifiers=[broken, after])
+    assert (summary['delivery'], summary['relayed']) == ('failed', 0)
+    assert after.calls == [('Pulse: 1 item(s) overdue or missing', ['backup:missing'])]
+
+
+def test_a_check_skipped_by_the_lock_says_so(tmp_path, capsys):
+    cfg = write_config(tmp_path, [{'name': 'backup', 'daily': '02:00'}])
+    config = str(tmp_path / 'pulse.json')
+    with pulse.state_lock(cfg['state']):
+        assert pulse.main(['check', '--config', config, '--sb-status']) == 3
+    out = capsys.readouterr().out.rstrip().splitlines()
+    assert out[-1] == 'SB-STATUS: BLOCKED — another check holds the lock; nothing evaluated'
+    assert pulse.parse_status('\n'.join(out))[0] == 'BLOCKED'
+
+
+def test_cli_dry_run_creates_no_lock_or_state(tmp_path):
+    cfg = write_config(tmp_path, [{'name': 'backup', 'daily': '02:00'}], state='sub/pulse_state.json')
+    assert pulse.main(['check', '--config', str(tmp_path / 'pulse.json'), '--dry-run', '--now', '2026-12-10T12:00']) == 1
+    assert not cfg['state'].parent.exists()
+
+
+# ---- the switchboard hook example, against a stand-in `sb status`
+@pytest.mark.parametrize('status,ok', [('done', True), ('unverified', False), ('blocked', False)])
+def test_sb_notify_hook_records_the_router_status(tmp_path, status, ok):
+    cfg = write_config(tmp_path, [{'name': 'nightly-backup', 'daily': '02:00'}])
+    fake_sb = tmp_path / 'sb'
+    fake_sb.write_text('#!/bin/sh\n[ "$1" = status ] && [ "$2" = J1 ] || exit 2\n'
+                       f'echo \'{{"id": "J1", "status": "{status}", "label": "nightly-backup"}}\'\n')
+    fake_sb.chmod(0o755)
+    root = os.path.join(os.path.dirname(__file__), '..')
+    env = dict(os.environ, SB=str(fake_sb), PULSE=os.path.join(root, 'pulse.py'),
+               PULSE_CONFIG=str(tmp_path / 'pulse.json'))
+    subprocess.run(['sh', os.path.join(root, 'examples', 'sb_notify_hook.sh'), 'J1'], env=env, check=True,
+                   capture_output=True)
+    (row,) = pulse.read_receipts(cfg['receipts'])
+    assert (row['item'], row['ok'], row['note']) == ('nightly-backup', ok, f'sb job J1: {status}')

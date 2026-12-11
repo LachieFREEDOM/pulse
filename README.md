@@ -1,12 +1,13 @@
 # pulse
 
-> Built for and running in production behind my Grok Bot agent fleet.
+> Built for my Grok Bot agent fleet, where I run it in production (author-reported; the fleet is private and not in
+> this repo).
 
 A heartbeat for declared schedules and promises. You write down what should happen (a sync every hour, a backup daily
 at 02:00, a report every Monday, a deliverable due on a date). Whatever does the work appends a one-line receipt when
 it finishes. Pulse runs on a timer, checks that every item has a *successful* receipt inside its current window, flags
 the ones that are overdue or missing, relays each flag once per dedupe window (4 hours by default) through pluggable
-notifiers, and ends with a status line that says whether the fleet is keeping its promises. One file, Python standard
+notifiers, and can end with a status line saying whether anything is overdue or missing. One file, Python standard
 library only, no AI in the loop.
 
 Author: **LachieFREEDOM** · [cyberfreedom.org](https://cyberfreedom.org) · License: MIT (see [LICENSE](LICENSE))
@@ -17,8 +18,9 @@ into my own tools are not included; the shape of the check is the same.
 ## Works with / tested on
 
 - **Harness-agnostic:** anything that can append a line to a file or run a Python script can use it, for example a Grok Bot agent, OpenClaw, Claude Code, Codex, cron or a plain script.
-- **Tested on:** Debian GNU/Linux 13 (Linux 6.12, x86_64) with Python 3.13.5; 15 tests pass.
-- **In use:** behind a Grok Bot agent fleet, alongside the [switchboard](https://github.com/LachieFREEDOM/switchboard) router.
+- **Tested on:** Debian GNU/Linux 13 (Linux 6.12, x86_64) with Python 3.13.5 (pytest 9.2.0) and Python 3.9.25
+  (pytest 8.3.5); 30 tests pass on both.
+- **In use (author-reported):** behind a Grok Bot agent fleet, alongside the [switchboard](https://github.com/LachieFREEDOM/switchboard) router.
 
 ## Why
 
@@ -29,21 +31,26 @@ run, and a resolved item forgets its dedupe entry so the next failure alerts imm
 
 ## Quickstart
 
-Requires Python 3.9+ on Linux or macOS (uses `fcntl` file locks). Nothing to install.
+Requires Python 3.9+ on Linux or macOS (uses `zoneinfo` and `fcntl` file locks). Nothing to install.
 
 ```sh
 git clone https://github.com/LachieFREEDOM/pulse && cd pulse
 cp pulse.example.json pulse.json
 python3 pulse.py receipt hourly-sync                 # the thing that does the work appends this when it finishes
 python3 pulse.py check --sb-status                   # exit 1: three items have no successful receipt yet
-python3 pulse.py check --sb-status                   # same flags within 4h: relayed=0, suppressed=3
+python3 pulse.py check --sb-status                   # exit 1 again, same flags within 4h: relayed=0, suppressed=3
 printf 'did the backup\nSB-STATUS: COMPLETE — 3 volumes\n' > RESULT.md
-python3 pulse.py receipt nightly-backup --from-result RESULT.md   # ok=true, note taken from the status line
-python3 pulse.py check --dry-run                     # evaluate only, no notifiers, no state change
+python3 pulse.py receipt nightly-backup --from-result RESULT.md   # ok=true, note taken from the final footer
+python3 pulse.py check --dry-run                     # evaluate only: flagged=2, no notifiers, no state or lock file
 ```
 
+The two `check --sb-status` lines exit 1 on purpose, so don't paste the block into a `set -e` script. The counts
+assume you run it outside 02:00 to 02:30 UTC, when `nightly-backup` is still within its grace period. `check --now ISO`
+evaluates as of a fixed time.
+
 Run `check` from cron or a systemd timer every few minutes. Exit codes: `0` nothing flagged, `1` items flagged,
-`2` a notifier failed (those flags are retried on the next run instead of being swallowed by the dedupe window).
+`2` a notifier failed (those flags are retried on the next run instead of being swallowed by the dedupe window),
+`3` skipped because another check holds the lock (with `--sb-status` it prints an `SB-STATUS: BLOCKED` line).
 
 ## Configuration
 
@@ -53,22 +60,26 @@ Run `check` from cron or a systemd timer every few minutes. Exit codes: `0` noth
 | --- | --- |
 | `timezone` | IANA zone used for `daily`, `weekly` and naive `due` times (default `UTC`) |
 | `receipts` | append-only JSON Lines file of receipts, relative to the config file |
-| `state` | where the dedupe state lives; `state.lock` next to it stops two checks running at once |
+| `state` | where the dedupe state lives; a `.lock` file next to it (for example `pulse_state.json.lock`) stops two checks running at once |
 | `grace_minutes` | how late a receipt may be before the item is flagged (default 30, per-item override allowed) |
 | `dedupe_hours` | relay each flag at most once per this many hours (default 4) |
 | `items[]` | one of `every` (`15m`, `1h`, `1d`), `daily` (`HH:MM`), `weekly` (`mon 09:00`) or `due` (ISO time), plus `name` and optional `owner` |
 | `notifiers[]` | `{"type": "stdout"}` and `{"type": "webhook", "url": ..., "timeout": 10}`; `"enabled": false` keeps an example in the file without using it |
 
 A receipt is one JSON line: `{"item": "nightly-backup", "ts": "2026-12-10T02:04:11+00:00", "ok": true, "note": ""}`.
-`pulse.py receipt` writes it under a file lock, so concurrent writers never interleave. Only `ok: true` counts; a
-failed receipt in the window produces a `failed` flag, no receipt produces `missing`, a late one `overdue`.
+`pulse.py receipt` writes it under a file lock, so concurrent writers never interleave. Only `ok: true` counts.
+Receipts with a timestamp after the time being checked are ignored, so a future-dated row can't satisfy a window.
 
-How windows are judged:
+How windows are judged, and which flags each schedule can raise:
 
-- `every`: a successful receipt within the last interval plus grace.
-- `daily` and `weekly`: a successful receipt since the most recent slot; while the current slot is still inside its
-  grace period, the previous slot is judged instead, so a job that is simply not due yet is never flagged.
-- `due`: a promise. Flagged `overdue` from due time plus grace until any successful receipt arrives, however late.
+| schedule | healthy when | flags |
+| --- | --- | --- |
+| `every` | a successful receipt within the last interval plus grace | `missing` (no successful receipt ever), `overdue` (the last one is too old). Failed receipts are not reported separately. |
+| `daily`, `weekly` | a successful receipt since the most recent slot. While the current slot is still inside its grace period, the previous slot is judged instead, so a job that is simply not due yet is never flagged. | `failed` (only failed receipts since the slot), `missing` (no receipt since the slot) |
+| `due` | any successful receipt, however late, or the due time plus grace has not passed yet | `overdue` |
+
+So a `COMPLETE` check means nothing is overdue or missing. It does not mean every item already has a receipt: a
+promise that is not yet due, or still inside its grace period, is healthy without one.
 
 ### Notifiers
 
@@ -86,21 +97,37 @@ def chat_notifier(spec):
     return send
 ```
 
-Every notifier is called even if an earlier one fails; the dedupe entry is written only when all of them succeed. The
-webhook notifier posts `{"title": ..., "items": [flag, ...]}` and sends item metadata only, never receipt notes.
+Every notifier is called even if an earlier one fails. A notifier that raises an exception counts as a failure, like
+one that returns `False`. The dedupe entry is written only when all of them succeed, so after any failure the next run
+sends those flags to *every* notifier again, including the ones that already accepted them. The webhook notifier posts `{"title": ..., "items": [flag, ...]}` and sends item metadata only, never receipt notes.
 
 ## With the switchboard's SB-STATUS contract
 
-The [switchboard](https://github.com/LachieFREEDOM/switchboard) ends every job with one line, `SB-STATUS: COMPLETE | PARTIAL | BLOCKED | FAILED —
-reason`, and treats anything but a verified `COMPLETE` as not done. Pulse speaks the same contract at both ends:
+The [switchboard](https://github.com/LachieFREEDOM/switchboard) asks every job to end with one footer line,
+`SB-STATUS: COMPLETE | PARTIAL | BLOCKED | FAILED — reason`, and its parser (`sb/completion.py`) treats anything but a
+`COMPLETE` footer as not done. Pulse uses the same grammar in both directions:
 
-- **In.** `pulse.py receipt ITEM --from-result RESULT.md` reads the last status line of a job result. `COMPLETE`
-  becomes `ok: true`; `PARTIAL`, `BLOCKED`, `FAILED` or no line at all become `ok: false` with the label as the note.
-  Wire it into the switchboard's `reliability.notify_cmd` hook, or run it after `sb result ID --wait`, and a declared
-  item is satisfied only by a job the contract actually verified.
-- **Out.** `pulse.py check --sb-status` ends its own output with the same line: `COMPLETE` when every item has a
-  current successful receipt, `PARTIAL` with the count of flagged items, `FAILED` when a notifier could not deliver.
-  Run the check itself as a switchboard job, or under `sb-inline`, and the heartbeat is held to the contract it enforces.
+- **Out.** `pulse.py check --sb-status` ends its output with a footer: `COMPLETE` when nothing is overdue or missing,
+  `PARTIAL` with the count of flagged items, `FAILED` when a notifier could not deliver, `BLOCKED` when another check
+  held the lock. Run the check as a switchboard job, or under `sb-inline`, and the router can read its result.
+- **In, from a result file.** `pulse.py receipt ITEM --from-result RESULT.md` applies the switchboard's rules: the
+  `SB-` prefix is required, the last footer wins and it must be the final non-blank line. A `COMPLETE` footer becomes
+  `ok: true`. `PARTIAL`, `BLOCKED` and `FAILED` become `ok: false` with the label as the note. A plain `STATUS:` line,
+  trailing text after the footer, or no footer at all become `ok: false` with the note `NO STATUS LINE`. This reads
+  text only. It shows that the file ends with a `COMPLETE` footer, not that a job was verified, so point it only at
+  result files you trust.
+- **In, from the router.** To record what the switchboard decided, not what a file says, use the router's final job
+  status. [`examples/sb_notify_hook.sh`](examples/sb_notify_hook.sh) takes a job ID, reads `sb status ID`, maps the
+  job's label to a Pulse item, and writes `ok: true` only for status `done`, with the job ID in the note. Wire it in
+  as `"reliability": {"notify_cmd": ["/path/to/sb_notify_hook.sh", "{id}"]}`. The switchboard runs that hook for every
+  job that ends other than `done`, and for `done` jobs only when `reliability.done_wake` is on, so turn that on or
+  successes will not reach Pulse this way.
+
+The shared fixture [`tests/fixtures/status_contract.txt`](tests/fixtures/status_contract.txt) (trailing text, plain
+prefix, multiple footers, missing footer) runs against this parser in the tests.
+
+There is no separate loose mode. To record a run without a result file, use `pulse.py receipt ITEM` (success) or
+`pulse.py receipt ITEM --fail`.
 
 Each flag carries a stable key (`item:status`), the owner, the moment it became due and a one-line reason, so a
 notifier can file it as a promise or a lesson with the [contracts kit](https://github.com/LachieFREEDOM/contracts) instead of
@@ -109,11 +136,16 @@ re-diagnosing it each run.
 ## Tests
 
 ```sh
+python3 -m pip install -r requirements-dev.txt   # pytest, pinned
 python3 -m pytest -q tests
 ```
 
-Fifteen offline tests cover overdue and missing detection for every window type, receipt matching, the dedupe window,
-the notifier calls and the exit codes.
+Thirty offline tests cover overdue and missing detection for every window type, receipt matching and time bounds, the
+dedupe window, notifier calls and failures, the lock and exit codes, the shared status-contract fixture and the
+switchboard hook example (run against a stand-in `sb`).
+
+CI config added in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) (Python 3.9 and 3.13); badge after first
+push. It has not run on GitHub yet. The same commands pass locally on the versions listed above.
 
 ## What is not included
 

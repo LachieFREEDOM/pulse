@@ -9,7 +9,8 @@ receipt in its current window, flags the overdue or missing ones, and relays eac
   pulse.py check   [--config pulse.json] [--dry-run] [--now ISO] [--sb-status]
   pulse.py receipt ITEM [--config pulse.json] [--fail] [--note TEXT] [--from-result RESULT.md]
 
-Exit codes for `check`: 0 nothing flagged, 1 items flagged, 2 a notifier failed (those flags are retried next run).
+Exit codes for `check`: 0 nothing flagged, 1 items flagged, 2 a notifier failed (those flags are retried next run),
+3 skipped because another check holds the lock.
 """
 import argparse
 import contextlib
@@ -24,9 +25,10 @@ from zoneinfo import ZoneInfo
 
 WEEKDAYS = ('mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun')
 UNITS = {'m': 'minutes', 'h': 'hours', 'd': 'days'}
-# Same contract as the switchboard's completion line: the LAST status line wins, only COMPLETE is success.
-STATUS_RE = re.compile(r'^[\s>*_`#-]*(?:SB-)?STATUS:?[\s*_`]*(COMPLETE|PARTIAL|BLOCKED|FAILED)\b[\s*_`]*'
-                       r'(?:[-:—–]+\s*)?(.*)$', re.I | re.M)
+# The switchboard's completion grammar (sb/completion.py), unchanged: the LAST SB-STATUS line wins, it must be the
+# final non-blank line, the SB- prefix is required, and only COMPLETE is success.
+STATUS_RE = re.compile(r'^[\s>*_`#-]*SB-STATUS:?[\s*_`]*(COMPLETE|PARTIAL|BLOCKED|FAILED)\b[\s*_`]*'
+                       r'(?:[—–:-]+\s*)?(.*)$', re.I | re.M)
 
 
 # ---- config and files
@@ -96,7 +98,7 @@ def save_state(path, state):
 
 @contextlib.contextmanager
 def state_lock(path):
-    """One check at a time; a second run exits instead of queueing behind the first."""
+    """One check at a time; a second run raises BlockingIOError instead of queueing behind the first."""
     lock = Path(str(path) + '.lock')
     lock.parent.mkdir(parents=True, exist_ok=True)
     with lock.open('a') as stream:
@@ -141,7 +143,7 @@ def check_item(item, receipts, now, tz, grace):
     grace = timedelta(minutes=item.get('grace_minutes', grace))
     if 'due' not in item and 'every' not in item and now < slot + grace:
         slot = last_slot(item, slot - timedelta(seconds=1), tz)  # current run still has time; judge the previous slot
-    good, bad = receipt_times(receipts, item['name'], tz)
+    good, bad = receipt_times(receipts, item['name'], tz, now)
     if 'due' in item:
         if good or now < slot + grace:
             return None
@@ -161,8 +163,9 @@ def check_item(item, receipts, now, tz, grace):
                 f"{'only failed receipts' if failed else 'no receipt'} since {slot.isoformat(timespec='minutes')}")
 
 
-def receipt_times(receipts, name, tz):
-    """(successful, failed) receipt times for one item. Rows with a bad or missing timestamp are ignored."""
+def receipt_times(receipts, name, tz, now):
+    """(successful, failed) receipt times for one item, at or before `now`. Rows with a bad, missing or future
+    timestamp are ignored."""
     good, bad = [], []
     for r in receipts:
         if r.get('item') != name or r.get('ok') not in (True, False):
@@ -170,6 +173,8 @@ def receipt_times(receipts, name, tz):
         try:
             t = timestamp(r['ts'], tz)
         except (KeyError, TypeError, ValueError):
+            continue
+        if t > now:
             continue
         (good if r['ok'] else bad).append(t)
     return good, bad
@@ -223,6 +228,14 @@ def build_notifiers(cfg):
     return [NOTIFIERS[s['type']](s) for s in cfg['notifiers'] if s.get('enabled', True)]
 
 
+def deliver(send, title, flags):
+    """A notifier that raises counts as a failed delivery, so one broken notifier cannot stop the check."""
+    try:
+        return bool(send(title, flags))
+    except Exception:
+        return False
+
+
 # ---- the heartbeat
 def run(cfg, now=None, notifiers=None, dry_run=False):
     """Evaluate every item, relay new flags once per dedupe window, and return a summary dict."""
@@ -237,7 +250,7 @@ def run(cfg, now=None, notifiers=None, dry_run=False):
                    suppressed=len(flags) - len(fresh), delivery='none', flags=flags)
     if fresh and not dry_run:
         title = f'Pulse: {len(fresh)} item(s) overdue or missing'
-        ok = all([send(title, fresh) for send in notifiers])  # call every notifier even if one fails
+        ok = all([deliver(send, title, fresh) for send in notifiers])  # call every notifier even if one fails
         summary['delivery'] = 'ok' if ok else 'failed'
         if ok:  # a failed delivery is retried next run instead of being swallowed by the window
             sent.update({f['key']: now.timestamp() for f in fresh})
@@ -254,12 +267,16 @@ def status_line(summary):
         return 'SB-STATUS: FAILED — a notifier failed; flags will be retried'
     if summary['flagged']:
         return f"SB-STATUS: PARTIAL — {summary['flagged']} item(s) overdue or missing"
-    return 'SB-STATUS: COMPLETE — every declared item has a current successful receipt'
+    return 'SB-STATUS: COMPLETE — no declared item is overdue or missing'
 
 
 def parse_status(text):
+    """(LABEL, reason) from the final SB-STATUS footer, or (None, None) when it is missing or followed by text."""
     found = list(STATUS_RE.finditer(text or ''))
-    return (found[-1].group(1).upper(), found[-1].group(2).strip()) if found else (None, None)
+    if not found or (text or '')[found[-1].end():].strip():
+        return None, None
+    label, reason = found[-1].groups()
+    return label.upper(), reason.strip().strip('*_`').strip()[:300]
 
 
 def main(argv=None):
@@ -273,7 +290,7 @@ def main(argv=None):
     rec.add_argument('item')
     rec.add_argument('--fail', action='store_true')
     rec.add_argument('--note', default='')
-    rec.add_argument('--from-result', type=Path, help='derive ok/note from the last (SB-)STATUS line in a result file')
+    rec.add_argument('--from-result', type=Path, help='derive ok/note from the final SB-STATUS footer of a result file')
     for p in (chk, rec):
         p.add_argument('--config', type=Path, default=Path('pulse.json'))
     args = parser.parse_args(argv)
@@ -288,12 +305,14 @@ def main(argv=None):
         print(json.dumps(append_receipt(cfg['receipts'], args.item, ok, note)))
         return 0
     now = timestamp(args.now, cfg['tz']) if args.now else None
-    try:
-        with state_lock(cfg['state']):
+    try:  # a dry run writes nothing, so it neither takes nor creates the lock
+        with contextlib.nullcontext() if args.dry_run else state_lock(cfg['state']):
             summary = run(cfg, now=now, dry_run=args.dry_run)
     except BlockingIOError:
-        print('Pulse: another check holds the lock; nothing done')
-        return 0
+        print('Pulse: another check holds the lock; nothing evaluated')
+        if args.sb_status:
+            print('SB-STATUS: BLOCKED — another check holds the lock; nothing evaluated')
+        return 3
     print(f"flagged={summary['flagged']} relayed={summary['relayed']} suppressed={summary['suppressed']} "
           f"delivery={summary['delivery']}")
     if args.sb_status:
