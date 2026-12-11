@@ -19,7 +19,7 @@ into my own tools are not included; the shape of the check is the same.
 
 - **Harness-agnostic:** anything that can append a line to a file or run a Python script can use it, for example a Grok Bot agent, OpenClaw, Claude Code, Codex, cron or a plain script.
 - **Tested on:** Debian GNU/Linux 13 (Linux 6.12, x86_64) with Python 3.13.5 (pytest 9.2.0) and Python 3.9.25
-  (pytest 8.3.5); 30 tests pass on both.
+  (pytest 8.3.5); 33 tests pass on both.
 - **In use (author-reported):** behind a Grok Bot agent fleet, alongside the [switchboard](https://github.com/LachieFREEDOM/switchboard) router.
 
 ## Why
