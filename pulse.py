@@ -25,8 +25,7 @@ from zoneinfo import ZoneInfo
 
 WEEKDAYS = ('mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun')
 UNITS = {'m': 'minutes', 'h': 'hours', 'd': 'days'}
-# The switchboard's completion grammar (sb/completion.py), unchanged: the LAST SB-STATUS line wins, it must be the
-# final non-blank line, the SB- prefix is required, and only COMPLETE is success.
+# Match Switchboard's completion grammar (sb/completion.py) on the final nonblank line.
 STATUS_RE = re.compile(r'^[\s>*_`#-]*SB-STATUS:?[\s*_`]*(COMPLETE|PARTIAL|BLOCKED|FAILED)\b[\s*_`]*'
                        r'(?:[—–:-]+\s*)?(.*)$', re.I | re.M)
 
@@ -272,10 +271,11 @@ def status_line(summary):
 
 def parse_status(text):
     """(LABEL, reason) from the final SB-STATUS footer, or (None, None) when it is missing or followed by text."""
-    found = list(STATUS_RE.finditer(text or ''))
-    if not found or (text or '')[found[-1].end():].strip():
+    lines = (text or '').rstrip().splitlines()
+    match = STATUS_RE.fullmatch(lines[-1]) if lines else None
+    if match is None:
         return None, None
-    label, reason = found[-1].groups()
+    label, reason = match.groups()
     return label.upper(), reason.strip().strip('*_`').strip()[:300]
 
 

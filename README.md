@@ -109,9 +109,10 @@ The [switchboard](https://github.com/LachieFREEDOM/switchboard) asks every job t
 
 - **Out.** `pulse.py check --sb-status` ends its output with a footer: `COMPLETE` when nothing is overdue or missing,
   `PARTIAL` with the count of flagged items, `FAILED` when a notifier could not deliver, `BLOCKED` when another check
-  held the lock. Run the check as a switchboard job, or under `sb-inline`, and the router can read its result.
+  held the lock. Running the check directly through Switchboard's `script` adapter turns Pulse's exit 1 (`PARTIAL`)
+  into a `failed` job with a worker-generated `FAILED` footer.
 - **In, from a result file.** `pulse.py receipt ITEM --from-result RESULT.md` applies the switchboard's rules: the
-  `SB-` prefix is required, the last footer wins and it must be the final non-blank line. A `COMPLETE` footer becomes
+  `SB-` prefix is required and the parser matches only the final nonblank line. A `COMPLETE` footer becomes
   `ok: true`. `PARTIAL`, `BLOCKED` and `FAILED` become `ok: false` with the label as the note. A plain `STATUS:` line,
   trailing text after the footer, or no footer at all become `ok: false` with the note `NO STATUS LINE`. This reads
   text only. It shows that the file ends with a `COMPLETE` footer, not that a job was verified, so point it only at
@@ -119,12 +120,36 @@ The [switchboard](https://github.com/LachieFREEDOM/switchboard) asks every job t
 - **In, from the router.** To record what the switchboard decided, not what a file says, use the router's final job
   status. [`examples/sb_notify_hook.sh`](examples/sb_notify_hook.sh) takes a job ID, reads `sb status ID`, maps the
   job's label to a Pulse item, and writes `ok: true` only for status `done`, with the job ID in the note. Wire it in
-  as `"reliability": {"notify_cmd": ["/path/to/sb_notify_hook.sh", "{id}"]}`. The switchboard runs that hook for every
-  job that ends other than `done`, and for `done` jobs only when `reliability.done_wake` is on, so turn that on or
-  successes will not reach Pulse this way.
+  as `"reliability": {"notify_cmd": ["/path/to/sb_notify_hook.sh", "{id}"]}`. Failure notifications depend on
+  `reliability.never_silent`. Notifications for `done` jobs depend on `reliability.done_wake`, which is enabled in
+  Switchboard's `policy.example.json`.
 
-The shared fixture [`tests/fixtures/status_contract.txt`](tests/fixtures/status_contract.txt) (trailing text, plain
-prefix, multiple footers, missing footer) runs against this parser in the tests.
+To use Pulse's verdict as the job verdict, enable Switchboard's `reliability.completion_contract`. Save this wrapper
+as `check-for-switchboard.sh` alongside `pulse.py` and `pulse.json`. It prints Pulse's output and exits zero only when
+the exit code and final footer agree. Switchboard records `PARTIAL` as the footer label and `blocked` as the job status.
+
+```sh
+#!/bin/sh
+cd "$(dirname "$0")" || exit 1
+rc=0
+output=$(python3 pulse.py check --sb-status) || rc=$?
+printf '%s\n' "$output"
+footer=$(printf '%s\n' "$output" | tail -n 1)
+case "$rc:$footer" in
+  '0:SB-STATUS: COMPLETE — '*|'1:SB-STATUS: PARTIAL — '*|\
+  '2:SB-STATUS: FAILED — '*|'3:SB-STATUS: BLOCKED — '*) exit 0 ;;
+esac
+[ "$rc" -ne 0 ] || rc=1
+exit "$rc"
+```
+
+```sh
+sb submit --kind file --backend script --from pulse --prompt 'Run Pulse check' \
+  --cmd 'sh /absolute/path/to/check-for-switchboard.sh'
+```
+
+The shared fixture [`tests/fixtures/status_contract.txt`](tests/fixtures/status_contract.txt) covers valid, missing
+and malformed footers, including footers split across lines.
 
 There is no separate loose mode. To record a run without a result file, use `pulse.py receipt ITEM` (success) or
 `pulse.py receipt ITEM --fail`.
@@ -140,7 +165,7 @@ python3 -m pip install -r requirements-dev.txt   # pytest, pinned
 python3 -m pytest -q tests
 ```
 
-Thirty offline tests cover overdue and missing detection for every window type, receipt matching and time bounds, the
+Offline tests cover overdue and missing detection for every window type, receipt matching and time bounds, the
 dedupe window, notifier calls and failures, the lock and exit codes, the shared status-contract fixture and the
 switchboard hook example (run against a stand-in `sb`).
 

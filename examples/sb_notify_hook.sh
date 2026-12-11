@@ -2,8 +2,8 @@
 # Record a Pulse receipt from a finished switchboard job, using the router's own final status.
 #
 # Wire it into the switchboard policy:  "reliability": {"notify_cmd": ["/path/to/sb_notify_hook.sh", "{id}"]}
-# The switchboard runs notify_cmd for every job that ends other than done, and for done jobs only when
-# reliability.done_wake is on. Without done_wake, successes must be recorded another way (see the README).
+# Failure notifications depend on reliability.never_silent. Notifications for done jobs depend on
+# reliability.done_wake, which is enabled in Switchboard's policy.example.json.
 #
 # Item mapping: the job's label is the Pulse item name. Jobs without a label are ignored; a label that is not a
 # declared item makes `pulse.py receipt` exit 2 and nothing is written.
