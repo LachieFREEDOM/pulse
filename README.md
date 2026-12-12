@@ -15,6 +15,15 @@ Author: **LachieFREEDOM** · [cyberfreedom.org](https://cyberfreedom.org) · Lic
 This is a generic rewrite of the heartbeat I run over my own agent fleet. The private roster, routing and the hooks
 into my own tools are not included; the shape of the check is the same.
 
+
+![Switchboard + Contracts + Pulse — fleet heartbeat and promise tracking](docs/images/umbrella-hero.jpg)
+
+| Fleet cadence & queue health | Agent accountability |
+|---|---|
+| ![Queue and cadence overview](docs/images/umbrella-queue.jpg) | ![Agent heartbeat verification](docs/images/umbrella-agents.jpg) |
+
+*Part of the CyberFreedom agent-ops stack alongside [switchboard](https://github.com/LachieFREEDOM/switchboard), [contracts](https://github.com/LachieFREEDOM/contracts), and [capacity-governor](https://github.com/LachieFREEDOM/capacity-governor).*
+
 ## Works with / tested on
 
 - **Harness-agnostic:** anything that can append a line to a file or run a Python script can use it, for example a Grok Bot agent, OpenClaw, Claude Code, Codex, cron or a plain script.
