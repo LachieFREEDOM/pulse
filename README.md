@@ -40,7 +40,7 @@ run, and a resolved item forgets its dedupe entry so the next failure alerts imm
 
 ## Quickstart
 
-Requires Python 3.9+ on Linux or macOS (uses `zoneinfo` and `fcntl` file locks). Nothing to install.
+Requires Python 3.10+ on Linux or macOS (uses `zoneinfo` and `fcntl` file locks). Nothing to install.
 
 ```sh
 git clone https://github.com/LachieFREEDOM/pulse && cd pulse
@@ -178,8 +178,7 @@ Offline tests cover overdue and missing detection for every window type, receipt
 dedupe window, notifier calls and failures, the lock and exit codes, the shared status-contract fixture and the
 switchboard hook example (run against a stand-in `sb`).
 
-CI config added in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) (Python 3.9 and 3.13); badge after first
-push. It has not run on GitHub yet. The same commands pass locally on the versions listed above.
+CI runs on every push in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) (Python 3.10 and 3.13): [![CI](https://github.com/LachieFREEDOM/pulse/actions/workflows/ci.yml/badge.svg)](https://github.com/LachieFREEDOM/pulse/actions/workflows/ci.yml) The same commands pass locally on the versions listed above.
 
 ## What is not included
 
