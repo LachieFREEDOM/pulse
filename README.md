@@ -16,7 +16,7 @@ This is a generic rewrite of the heartbeat I run over my own agent fleet. The pr
 into my own tools are not included; the shape of the check is the same.
 
 
-![Switchboard + Contracts + Pulse — fleet heartbeat and promise tracking](docs/images/umbrella-hero.jpg)
+![Pulse: a line of receipts, and the bell rings for the missing one](docs/img/img1-hero.png)
 
 | Fleet cadence & queue health | Agent accountability |
 |---|---|
@@ -32,6 +32,11 @@ into my own tools are not included; the shape of the check is the same.
 - **In use (author-reported):** behind a Grok Bot agent fleet, alongside the [switchboard](https://github.com/LachieFREEDOM/switchboard) router.
 
 ## Why
+
+![Failed and missing are different alarms](docs/img/img2-failed-missing.png)
+
+![A backup only counts when a restore test leaves a receipt](docs/img/img3-restore.png)
+
 
 Cron tells you a job *started*. A log line tells you something *ran*. Neither tells you that the thing you were
 promised arrived on time, and silence is indistinguishable from success. Pulse inverts that: the declaration is the
@@ -62,6 +67,9 @@ Run `check` from cron or a systemd timer every few minutes. Exit codes: `0` noth
 `3` skipped because another check holds the lock (with `--sb-status` it prints an `SB-STATUS: BLOCKED` line).
 
 ## Configuration
+
+![Repeat alerts stay quiet for 4 hours by default](docs/img/img4-quiet.png)
+
 
 `pulse.example.json` is the whole schema:
 
