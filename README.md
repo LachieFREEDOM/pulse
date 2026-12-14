@@ -22,7 +22,7 @@ into my own tools are not included; the shape of the check is the same.
 |---|---|
 | ![Queue and cadence overview](docs/images/umbrella-queue.jpg) | ![Agent heartbeat verification](docs/images/umbrella-agents.jpg) |
 
-*Part of the CyberFreedom agent-ops stack alongside [switchboard](https://github.com/LachieFREEDOM/switchboard), [contracts](https://github.com/LachieFREEDOM/contracts), and [capacity-governor](https://github.com/LachieFREEDOM/capacity-governor).*
+*Part of the CyberFreedom agent-ops stack alongside [switchboard](https://github.com/LachieFREEDOM/switchboard), [contracts](https://github.com/LachieFREEDOM/contracts), [capacity-governor](https://github.com/LachieFREEDOM/capacity-governor), and [sprint](https://github.com/LachieFREEDOM/sprint).*
 
 ## Works with / tested on
 
